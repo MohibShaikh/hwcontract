@@ -1,0 +1,10 @@
+# Generic sensor node: what a running app must (and must not) print. The
+# strings are placeholders, so swap in the ones your firmware prints.
+# Judged with run_serial -> patterns are Python regex.
+contract: sensor-node
+kind: serial
+expect:
+  - "READY: waiting for sample"   # app is alive and waiting
+  - "SAMPLE stored"               # one sample was taken in the window
+forbid:
+  - "FATAL ERROR"                 # crash markers must be absent

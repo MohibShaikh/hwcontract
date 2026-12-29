@@ -13,7 +13,7 @@ Three kinds of contracts exist, judged by three different tools:
 | kind            | what it checks             | tool                                          | examples                 |
 |-----------------|----------------------------|-----------------------------------------------|--------------------------|
 | timing, no kind | pulse widths in ns         | `judge_contract`, `judge_file`, `check_capture` | ws2812b, dshot, pwm-fan, servo |
-| serial          | regexes against a log      | `judge_serial`, `check_serial`                | boot, esp32, nrf54l15    |
+| serial          | regexes against a log      | `judge_serial`, `check_serial`                | boot, esp32, sensor-node |
 | events          | relationships between decoded events | `judge_events`, the `temporal` CLI  | spi-frame                |
 
 The `kind` line selects which schema validates the file, and the MCP tool
@@ -426,12 +426,12 @@ tool first, then reset the target. For a long-running board, boot patterns
 only apply at boot: use repeating output (heartbeats, telemetry prompts)
 instead.
 
-Match patterns to how often things print. `nrf54l15.contract.yaml` expects
-`VERIFY: place a finger`, a prompt the app repeats while waiting, and
-`ACCEPT as user`, a one-shot success line that appears only when a
-verification happens inside the window. If the user takes longer than the
-capture window to present a finger, the contract correctly fails: lengthen
-`seconds` rather than deleting the line.
+Match patterns to how often things print. `sensor-node.contract.yaml` expects
+`READY: waiting for sample`, a prompt the app repeats while waiting, and
+`SAMPLE stored`, a one-shot success line that appears only when a sample is
+taken inside the window. If the next sample comes after the capture window
+closes, the contract correctly fails: lengthen `seconds` rather than deleting
+the line.
 
 Timing captures have the same shape of problem. Runs truncated by capture
 start and stop are only judged by open-ended edges, so a latch gap at the
