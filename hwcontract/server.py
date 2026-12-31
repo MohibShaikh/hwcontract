@@ -36,9 +36,14 @@ MODERN_VERSION = "2026-07-28"
 LEGACY_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 SERVER_INFO = {"name": "hwcontract", "version": __version__}
 CAPABILITIES = {"tools": {}}
+# 2026-07-28 requires both on server/discover and tools/list; OpenCode drops a
+# server that omits them. The answers are the same for every caller.
+CACHE_HINTS = {"ttlMs": 300_000, "cacheScope": "public"}
 INSTRUCTIONS = ("Use list_contracts to discover bundled templates and capture support. "
                 "Judges accept a bundled name or a contract path under HWCONTRACT_ROOT. "
                 "judge_file judges a saved capture CSV, log or trace under that root. "
+                "Best on a 0/1 capture of one line. Not for finding an unknown fault in a "
+                "log: a serial contract only re-checks lines you already know. "
                 "check_/capture_ tools need sigrok or a serial port attached. A contract "
                 "you write from a datasheet works the same as a bundled one.")
 
@@ -310,9 +315,9 @@ def _modern(msg, meta):
     if method == "server/discover":
         return _res(mid, {"supportedVersions": [MODERN_VERSION],
                           "capabilities": CAPABILITIES,
-                          "instructions": INSTRUCTIONS})
+                          "instructions": INSTRUCTIONS, **CACHE_HINTS})
     if method == "tools/list":
-        return _res(mid, {"tools": _tools()})
+        return _res(mid, {"tools": _tools(), **CACHE_HINTS})
     if method == "tools/call":
         return _res(mid, _call(msg.get("params") or {}))
     if mid is None:
@@ -604,6 +609,7 @@ def selftest():
     assert r[6]["result"]["isError"] is True        # hardware tool fails gracefully, no crash
     assert r[7]["result"]["supportedVersions"] == [MODERN_VERSION]
     assert r[7]["result"]["_meta"][_SRV]["version"] == __version__
+    assert CACHE_HINTS.items() <= r[7]["result"].items()
     assert r[8]["result"]["resultType"] == "complete"
     assert json.loads(r[8]["result"]["content"][0]["text"])["ok"] is True    # same tool, modern era
     assert r[9]["error"]["code"] == -32022 and r[9]["error"]["data"]["supported"] == [MODERN_VERSION]
@@ -653,10 +659,10 @@ the hint counts the ones out of window. A run cut off by the capture's start
 or end counts only for an open-ended edge, once it reaches that edge's min,
 and only when the capture holds no complete run of that edge.
 
-failing rows locate their pulses: "at 1.4ms (frame 2, after 1019 highs)" is the
-time in the capture, the frame (counted at each reset-like gap: an open-ended
-low edge such as RESET) and the high pulses before it in that frame. For an LED
-strip that is the bit index: LED 1019 // 24 = 42, bit 1019 % 24 = 11.
+failing rows locate their pulses: "at 1.4ms (frame 2, bit 1019)" is the time in
+the capture, the frame (counted at each reset-like gap: an open-ended low edge
+such as RESET) and the bit, both from 0. A bit is one high pulse and the low
+after it. On an LED strip bit 1019 is LED 1019 // 24 = 42, its bit 1019 % 24 = 11.
 The table shows the first; --json lists up to 20 per row.
 
 demos: python -m hwcontract.demo ws2812b (downloaded real capture),

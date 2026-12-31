@@ -121,8 +121,7 @@ CLI or MCP verdict for a production check.
 - **Every pulse is accounted for.** Each one lands on the edge whose window
   holds it, or is blamed on the nearest window within 2x; a pulse the contract
   cannot explain fails as `unmatched`, one row per spread of widths. Failing rows say where: the time, and
-  with a frame delimiter such as RESET, the frame and how many highs came
-  before (for an LED strip, the bit index). The tool reports facts; the model
+  with a frame delimiter such as RESET, the frame and the bit. The tool reports facts; the model
   reading them brings the protocol knowledge.
 - **Temporal assertions on normalized events.** Raw pin transitions feed
   `spi-frame`; decoder annotations need contracts matching the decoder's
@@ -179,7 +178,12 @@ claude mcp add hwcontract -- hwcontract
 command = "hwcontract"
 ```
 
-**opencode / Cursor / Gemini / any stdio MCP client**
+**OpenCode:** `~/.config/opencode/opencode.json`
+```json
+{ "mcp": { "hwcontract": { "type": "local", "command": ["hwcontract"] } } }
+```
+
+**Cursor / Gemini / any stdio MCP client**
 ```json
 { "mcpServers": { "hwcontract": { "command": "hwcontract" } } }
 ```

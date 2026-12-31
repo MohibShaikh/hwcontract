@@ -138,9 +138,10 @@ How every run is placed:
 
 Every failing row locates its pulses: the start time in the capture, and when
 the contract has a frame delimiter (an open-ended edge longer than every
-bounded edge of its measure, like `RESET`) the frame number and how many highs
-of that frame came before. For an LED strip that count is the bit index, so
-`after 1019 highs` is LED 42, bit 11. `--json` keeps up to 20 locations per row.
+bounded edge of its measure, like `RESET`) the frame number and the bit, both
+from 0. A bit is one high pulse and the low after it. On an LED strip with 24
+bits per LED, `bit 1019` is LED 42, bit 11. `--json` keeps up to 20 locations
+per row.
 
 Edges that cannot be read from one line (I2C setup/hold, STEP/DIR timing,
 servo positions that are different commands) have no `measure:`; judge them

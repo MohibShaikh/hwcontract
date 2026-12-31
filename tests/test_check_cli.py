@@ -47,12 +47,12 @@ def test_a_gap_no_edge_explains_fails_and_is_located(tmp_path):
     assert r.returncode == 1
     assert ("1 low pulse of 7000ns, longer than T0L's max 1000ns, shorter than RESET's min "
             "50000ns: no edge explains them") in r.stdout
-    assert "(frame 0, after 3 highs)" in r.stdout
+    assert "(frame 0, bit 2)" in r.stdout              # the low of the third bit
     r = cli("--check", "ws2812b", "gap.csv", "--samplerate", str(SR), "--json", cwd=tmp_path)
     v = json.loads(r.stdout)
     row = next(row for row in v["results"] if row["edge"] == "unmatched low")
     assert row["count"] == 1 and row["locations"][0]["width_ns"] == 7000
-    assert row["locations"][0]["highs_before"] == 3
+    assert row["locations"][0]["highs_before"] == 3 and row["locations"][0]["bit"] == 2
     assert v["samplerate_hz"] == SR and v["input_kind"] == "timing"
 
 

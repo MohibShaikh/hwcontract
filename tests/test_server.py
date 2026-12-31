@@ -186,3 +186,16 @@ def test_selftest_preserves_root_and_never_captures(tmp_path, monkeypatch):
     server.selftest()
     assert server.ROOT == str(tmp_path)
     assert os.environ["HWCONTRACT_SAFE"] == "original"
+
+
+@pytest.mark.parametrize("method", ["server/discover", "tools/list"])
+def test_modern_lists_carry_the_required_caching_hints(method):
+    resp = serve_lines([json.dumps({"jsonrpc": "2.0", "id": 1, "method": method,
+                                    "params": {"_meta": {_V: MODERN_VERSION, _CAPS: {}}}})])[0]
+    assert isinstance(resp["result"]["ttlMs"], int) and resp["result"]["ttlMs"] >= 0
+    assert resp["result"]["cacheScope"] in ("public", "private")
+
+
+def test_legacy_tools_list_is_unchanged():
+    resp = serve_lines([json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})])[0]
+    assert set(resp["result"]) == {"tools"}

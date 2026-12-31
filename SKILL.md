@@ -1,12 +1,19 @@
 ---
 name: hwcontract
-description: Check a real hardware signal against the part's datasheet. Use when firmware drives a pulse protocol (LED strips, ESCs, PWM, any single-wire timing), prints a boot log, or toggles SPI lines, and there is a logic-analyzer capture, a serial log, or a board attached. Not for analog, power or wiring faults.
+description: Check a captured pulse signal against the part's datasheet limits. Use when firmware drives a single-wire pulse protocol (WS2812 LED strips, DShot ESCs, PWM) and there is a 0/1 logic-analyzer capture or an analyzer attached. Not for boot or serial logs with an unknown fault, SPI or I2C captures, analog, power or wiring faults.
 ---
 
 # hwcontract
 
 Turn "it's not working" into a located, measured spec violation, fix the
 firmware, and prove the fix on a fresh capture.
+
+## When to skip it
+
+- An unknown fault in a log: read the log. A serial contract only re-checks
+  lines you already know to expect or forbid, such as in CI.
+- A raw CS/SCK/MOSI capture: `--check` cannot read it. A short script is
+  faster than converting it.
 
 ## Workflow
 
@@ -42,7 +49,8 @@ edges:
   capture: judge observations JSON from your own adapter.
 
 Serial contracts are `kind: serial` with `expect`/`forbid` regexes; double the
-backslashes (`"\\d+"`). Event contracts: `docs/writing-contracts.md`.
+backslashes (`"\\d+"`). Event contracts are explained online, not in the package:
+https://github.com/MohibShaikh/hwcontract/blob/main/docs/writing-contracts.md
 
 ## Reading results
 
@@ -56,9 +64,9 @@ backslashes (`"\\d+"`). Event contracts: `docs/writing-contracts.md`.
   outside every window of that kind), one row per width cluster. Often this
   is the bug: a stall, a glitch, a wrong rate. Out-of-window pulses that
   continue the same spread are in that row, so one problem is one row.
-- `first at 1.412ms (frame 0, after 1019 highs)` locates the first bad pulse.
-  For an LED strip the highs count is the bit index: LED 1019 // 24 = 42, bit
-  1019 % 24 = 11 (32 bits per LED for RGBW). `--json` lists up to 20 per row.
+- `first at 1.412ms (frame 0, bit 1019)` locates the first bad pulse, both from
+  0. On an LED strip that is LED 1019 // 24 = 42, its bit 1019 % 24 = 11 (32
+  bits per LED for RGBW). `--json` lists up to 20 per row.
 - Edges MISSING across the board, or everything unmatched: wrong
   `--samplerate`, or the wrong contract for this signal.
 

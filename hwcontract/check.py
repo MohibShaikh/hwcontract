@@ -50,11 +50,11 @@ def _fmt_t(ns):
 
 
 def _where(p):
-    """'at 1.234ms (frame 0, after 1019 highs)' for one located pulse."""
+    """'at 1.234ms (frame 0, bit 1019)' for one located pulse."""
     out = f"at {_fmt_t(p['t_ns'])}"
     if "frame" in p:
-        h = p["highs_before"]
-        out += f" (frame {p['frame']}, after {h} high{'' if h == 1 else 's'})"
+        bit = f"bit {p['bit']}" if "bit" in p else "before the first bit"
+        out += f" (frame {p['frame']}, {bit})"
     return out
 
 
