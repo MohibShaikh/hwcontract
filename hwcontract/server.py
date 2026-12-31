@@ -30,7 +30,8 @@ from hwcontract.sigrok_adapter import capture, observe
 from hwcontract.temporal import judge_events, render_events
 from hwcontract import serial_adapter
 from hwcontract.check import check_file, judge_samples, report
-from hwcontract.contracts import cli_contract, list_contracts, resolve_contract
+from hwcontract.contracts import (catalog, cli_contract, contract_text, list_contracts,
+                                  resolve_contract)
 
 MODERN_VERSION = "2026-07-28"
 LEGACY_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -39,13 +40,13 @@ CAPABILITIES = {"tools": {}}
 # 2026-07-28 requires both on server/discover and tools/list; OpenCode drops a
 # server that omits them. The answers are the same for every caller.
 CACHE_HINTS = {"ttlMs": 300_000, "cacheScope": "public"}
-INSTRUCTIONS = ("Use list_contracts to discover bundled templates and capture support. "
-                "Judges accept a bundled name or a contract path under HWCONTRACT_ROOT. "
-                "judge_file judges a saved capture CSV, log or trace under that root. "
-                "Best on a 0/1 capture of one line. Not for finding an unknown fault in a "
-                "log: a serial contract only re-checks lines you already know. "
-                "check_/capture_ tools need sigrok or a serial port attached. A contract "
-                "you write from a datasheet works the same as a bundled one.")
+INSTRUCTIONS = ("To check a saved logic-analyzer capture, call judge_file once with a contract "
+                "name such as ws2812b or dshot (DShot600). Its result has the limits used, the "
+                "measured range and where each bad pulse is. list_contracts shows the other "
+                "names. Best on a 0/1 capture of one line. Not for finding an unknown fault in "
+                "a log: a serial contract only re-checks lines you already know. check_ and "
+                "capture_ tools need an analyzer or serial port attached. A contract you write "
+                "from a datasheet works the same as a bundled one.")
 
 # _meta keys: the first two are required on every modern request, the third is
 # what a modern result answers with.
@@ -132,7 +133,8 @@ def _file(p):
         raise ValueError("path must be a non-empty string")
     real = os.path.realpath(os.path.join(ROOT, p))
     if os.path.commonpath([real, ROOT]) != ROOT:
-        raise ValueError(f"path escapes allowed root: {p}")
+        raise ValueError(f"path escapes allowed root: {p}. Files must be under {ROOT}; "
+                         "set HWCONTRACT_ROOT for the server to allow another folder")
     if not os.path.isfile(real):
         raise ValueError(f"not a regular file: {p}")
     if os.path.getsize(real) > MAX_FILE_BYTES:
@@ -144,8 +146,14 @@ def tool_judge_file(contract_path, path, samplerate=None):
     v, table, notes = check_file(_path(contract_path), _file(path), samplerate)
     ev = {k: v[k] for k in ("contract_sha256", "input_kind", "input_sha256", "samplerate_hz",
                             "hwcontract_version", "timestamp_utc") if k in v}
-    return {"ok": v["ok"], "verdict": v["verdict"], "results": v["results"], "table": table,
-            "notes": notes, "evidence": ev}
+    return {"ok": v["ok"], "verdict": v["verdict"], "contract": v["contract"],
+            "results": v["results"], "table": table, "notes": notes, "evidence": ev}
+
+
+def tool_list_contracts(name=None):
+    if name is None:
+        return catalog()
+    return {"name": name, "yaml": contract_text(_path(name))}
 
 
 def _capture(driver, channel, samplerate, samples):
@@ -190,33 +198,40 @@ def tool_check_serial(contract_path, port, baud=115200, seconds=3.0):
 
 _NUM = {"type": "number"}
 _STR = {"type": "string"}
+_CONTRACT = {"type": "string", "description": "a bundled name such as ws2812b, or the path of "
+                                              "a contract YAML in the project"}
+_FILE = {"type": "string", "description": "the saved file, inside the project folder"}
+_RATE = {"type": ["number", "string"], "description": "rate a 0/1 CSV was captured at, as Hz or "
+         "'24MHz'. Leave out when the file's header states it"}
 _CAP = {"driver": _STR, "channel": _STR, "samplerate": _NUM, "samples": _NUM}
 
 TOOLS = {
     "list_contracts": {
-        "fn": list_contracts,
-        "description": "List bundled contract templates, names, kinds, installed paths, "
-                       "and capture adapter requirements. No hardware.",
-        "schema": {"type": "object", "properties": {}},
+        "fn": tool_list_contracts,
+        "description": "List the bundled contract names, grouped by the kind of file each one "
+                       "judges. With name, return that contract's YAML and limits. No hardware.",
+        "schema": {"type": "object", "properties": {"name": _CONTRACT}},
     },
     "judge_contract": {
         "fn": tool_judge_contract,
         "description": "Judge observations against a timing contract -> PASS/MARGINAL/FAIL/MISSING. "
                        "No hardware; use for replay or when an adapter already captured.",
         "schema": {"type": "object",
-                   "properties": {"contract_path": _STR,
+                   "properties": {"contract_path": _CONTRACT,
                                   "observations": {"type": "array", "items": {"type": "object"}}},
                    "required": ["contract_path", "observations"]},
     },
     "judge_file": {
         "fn": tool_judge_file,
-        "description": "Judge a saved file under HWCONTRACT_ROOT against a contract, read by "
-                       "the contract's kind: a 0/1 capture CSV (needs samplerate in Hz; "
-                       "measured like check_capture) or observations JSON for timing, a log "
+        "description": "Judge a saved file against a contract in one call. Common names: "
+                       "ws2812b, ws2812, sk6812 (LED strips), dshot (DShot600), dshot300 (ESCs), "
+                       "pwm-fan. Returns the limits, median and measured range per edge, and "
+                       "where each bad pulse is. Only PASS passes: MARGINAL means too close to a "
+                       "limit. Reads a 0/1 capture CSV or observations JSON for timing, a log "
                        "for serial, a trace JSON for events. No hardware.",
         "schema": {"type": "object",
-                   "properties": {"contract_path": _STR, "path": _STR,
-                                  "samplerate": {"type": ["number", "string"]}},
+                   "properties": {"contract_path": _CONTRACT, "path": _FILE,
+                                  "samplerate": _RATE},
                    "required": ["contract_path", "path"]},
     },
     "capture_ws2812": {
@@ -232,21 +247,23 @@ TOOLS = {
                        "PWM, or any contract with measure: high/low/period). Failing rows "
                        "locate their pulses; pulses no edge explains fail as 'unmatched'.",
         "schema": {"type": "object",
-                   "properties": {"contract_path": _STR, **_CAP},
+                   "properties": {"contract_path": _CONTRACT, **_CAP},
                    "required": ["contract_path"]},
     },
     "check_ws2812": {
         "fn": tool_check_capture,
-        "description": "Same as check_capture; kept for existing clients.",
+        "description": "Live capture only, for a saved file use judge_file. Same as "
+                       "check_capture; kept for existing clients.",
         "schema": {"type": "object",
-                   "properties": {"contract_path": _STR, **_CAP},
+                   "properties": {"contract_path": _CONTRACT, **_CAP},
                    "required": ["contract_path"]},
     },
     "check_dshot": {
         "fn": tool_check_capture,
-        "description": "Same as check_capture; kept for existing clients.",
+        "description": "Live capture only, for a saved file use judge_file. Same as "
+                       "check_capture; kept for existing clients.",
         "schema": {"type": "object",
-                   "properties": {"contract_path": _STR, **_CAP},
+                   "properties": {"contract_path": _CONTRACT, **_CAP},
                    "required": ["contract_path"]},
     },
     "judge_serial": {
@@ -254,7 +271,7 @@ TOOLS = {
         "description": "Judge a captured serial log against expect/forbid patterns. "
                        "No hardware; use for replay or logs another tool already captured.",
         "schema": {"type": "object",
-                   "properties": {"contract_path": _STR, "log": _STR},
+                   "properties": {"contract_path": _CONTRACT, "log": _STR},
                    "required": ["contract_path", "log"]},
     },
     "judge_events": {
@@ -263,7 +280,7 @@ TOOLS = {
                        "temporal assertions (when/require/within, forbid/while/before). "
                        "Events: [{source, type, start_ns, end_ns, fields}].",
         "schema": {"type": "object",
-                   "properties": {"contract_path": _STR,
+                   "properties": {"contract_path": _CONTRACT,
                                   "events": {"type": "array", "items": {"type": "object"}}},
                    "required": ["contract_path", "events"]},
     },
@@ -272,7 +289,7 @@ TOOLS = {
         "description": "Read a serial port for N seconds AND judge its log against a "
                        "contract's expect/forbid patterns.",
         "schema": {"type": "object",
-                   "properties": {"contract_path": _STR, "port": _STR,
+                   "properties": {"contract_path": _CONTRACT, "port": _STR,
                                   "baud": _NUM, "seconds": _NUM},
                    "required": ["contract_path", "port"]},
     },
@@ -361,8 +378,14 @@ def _call(params):
         args = {}
     if not isinstance(args, dict):
         return _content(f"invalid arguments for {name}: expected an object", is_error=True)
+    takes, needs = tool["schema"]["properties"], tool["schema"].get("required", [])
+    wrong = [f"does not take {a!r}" for a in args if a not in takes]
+    wrong += [f"needs {a!r}" for a in needs if a not in args]
+    if wrong:
+        return _content(f"{name} {', '.join(wrong)}. Arguments: " + (", ".join(
+            a + (" (required)" if a in needs else "") for a in takes) or "none"), is_error=True)
     try:
-        return _content(json.dumps(tool["fn"](**args), indent=2))
+        return _content(json.dumps(tool["fn"](**args)))
     except Exception as e:
         return _content(f"{type(e).__name__}: {e}", is_error=True)
 
@@ -648,13 +671,14 @@ and pass its path to --check. Each edge says what it measures on the line:
                                  e.g. a bit period TH+TL)
   after: EDGE      only the run right after EDGE (T1L is after T1H)
   required: false  explains pulses when present, absence is not MISSING
-  T0H/T1H/T0L/T1L/RESET need no measure. To start from a bundled contract,
-  copy the YAML at its "path" in --list-contracts --json.
+  T0H/T1H/T0L/T1L/RESET need no measure. To start from a bundled contract:
+  hwcontract --show-contract ws2812b > my-part.contract.yaml
 
 results: each run goes to the edge whose window holds it, else is blamed on the
 nearest edge; more than 2x outside every window of its kind it is "unmatched"
 and fails, together with the out-of-window pulses that continue its spread
-(one row per problem). actual is the median (p50) of the pulses an edge got;
+(one row per problem). actual is the median (p50) of the pulses an edge got,
+measured their min-max;
 the hint counts the ones out of window. A run cut off by the capture's start
 or end counts only for an open-ended edge, once it reaches that edge's min,
 and only when the capture holds no complete run of that edge.
@@ -679,13 +703,16 @@ def main(argv=None):
     modes.add_argument("--selftest", action="store_true", help="run the offline MCP self-test and exit")
     modes.add_argument("--http", type=int, metavar="PORT", help="serve MCP HTTP on localhost")
     modes.add_argument("--list-contracts", action="store_true", help="list bundled templates and capture requirements")
+    modes.add_argument("--show-contract", metavar="CONTRACT",
+                       help="print one contract's YAML: its limits and where they come from")
     modes.add_argument("--check", nargs=2, metavar=("CONTRACT", "FILE"),
                        help="judge one file against a contract (bundled name or path): a 0/1 "
                             "capture CSV or observations JSON for timing, a log for serial, a "
                             "trace for events. Exit 0 on PASS, 1 on FAIL")
     parser.add_argument("--samplerate", metavar="HZ",
                         help="with --check on a capture CSV: the rate it was taken at "
-                             "(24000000, 24e6 or 24MHz)")
+                             "(24000000, 24e6 or 24MHz). Not needed when the file's header "
+                             "states it, as sigrok's does")
     parser.add_argument("--json", action="store_true", help="emit --list-contracts or --check as JSON")
     args, extra = parser.parse_known_args(argv)
     if extra:           # 'hwcontract list', 'hwcontract check ...': there are no subcommands
@@ -708,7 +735,14 @@ def main(argv=None):
         except (OSError, ValueError) as e:          # ContractError and bad JSON are ValueErrors
             parser.exit(2, f"hwcontract: {e}\n")
         print(json.dumps(v, indent=2) if args.json else report(v, table, notes))
+        if not (v["ok"] or args.json):
+            print("\nthe check ran; exit status 1 means the signal failed it")
         sys.exit(0 if v["ok"] else 1)
+    elif args.show_contract:
+        try:
+            print(contract_text(cli_contract(args.show_contract)), end="")
+        except (OSError, ValueError) as e:
+            parser.exit(2, f"hwcontract: {e}\n")
     elif args.list_contracts:
         entries = list_contracts()
         if args.json:
@@ -720,7 +754,8 @@ def main(argv=None):
                 if entry["contract"] != label:          # either name works
                     label += f" ({entry['contract']})"
                 print(f"{label:<32} {entry['kind']:<7} {entry['capture_path']}")
-            print("\njudge a file: hwcontract --check NAME FILE [--samplerate HZ]")
+            print("\njudge a file: hwcontract --check NAME FILE [--samplerate HZ]\n"
+                  "see limits:   hwcontract --show-contract NAME")
     else:
         try:
             serve(sys.stdin, sys.stdout)                 # default: stdio

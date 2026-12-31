@@ -54,13 +54,12 @@ The capture is judged against two contracts. Same signal, two verdicts
 real WS2812B signal: 300000 samples @24MHz, measured the way each contract's edges say (same as hwcontract --check)
 
 === generic WS2812 contract -> FAIL ===
-edge     window     typ   actual  status    hint
-T0H     200-500     350      333  PASS
-T0L     650-950     800      917  MARGINAL  within one sample (41.7ns) of max; ...
-                                            1842 of 4275 pulses within one sample of the window
-T1H     550-850     700      833  MARGINAL  within one sample (41.7ns) of max; ...
-T1L     450-750     600      417  MARGINAL  33ns past min, within one sample (41.7ns); ...
-RESET   >=50000   50000   992250  PASS
+edge     window     typ   actual      measured  status    hint
+T0H     200-500     350      333       292-333  PASS
+T0L     650-950     800      917       917-958  MARGINAL  within one sample (41.7ns) of max; ...
+T1H     550-850     700      833       792-833  MARGINAL  within one sample (41.7ns) of max; ...
+T1L     450-750     600      417       417-458  MARGINAL  33ns past min, within one sample (41.7ns); ...
+RESET   >=50000   50000   992250 985792-997208  PASS
 
 === matching WS2812B contract -> PASS ===
   (all five edges PASS)
@@ -151,13 +150,16 @@ hwcontract --help
 hwcontract --version
 hwcontract --list-contracts         # names, kinds, capture requirements
 hwcontract --list-contracts --json  # also includes absolute installed paths
-hwcontract --check ws2812b capture.csv --samplerate 24000000   # judge a file you have
+hwcontract --show-contract ws2812b  # one contract's limits, as YAML
+hwcontract --check ws2812b capture.csv --samplerate 24MHz   # judge a file you have
 ```
 
 `--check` reads the file by the contract's kind: a 0/1 capture CSV (measured
 the way the contract's edges say) or observations JSON for timing, a log for
 serial, a trace for events. It exits 0 on PASS and 1 on FAIL, and `--json`
-prints the full verdict with every failing pulse's location.
+prints the full verdict with every failing pulse's location. A CSV from sigrok
+states its samplerate in the header, so you can leave `--samplerate` out. A
+rate that disagrees with the header is an error.
 
 These commands exit immediately. Bare `hwcontract` starts the MCP stdio server
 and waits for JSON-RPC requests on stdin.
@@ -211,15 +213,15 @@ These names match the pytest plugin and Action; for DShot600 the name is
 `dshot`, and the mini LED name is `ws2812b_mini`. An existing project file wins.
 Relative paths resolve under `HWCONTRACT_ROOT` (default: the server's working
 directory). Arbitrary absolute paths and symlinks must stay within that root.
-Only exact installed paths returned by `list_contracts` may refer to bundled
-contracts outside it; this does not grant access to other package files.
+Only the exact installed paths of bundled contracts (`--list-contracts --json`)
+may lie outside it; this does not grant access to other package files.
 The lower-level `judge` and `temporal` module CLIs still take file paths.
 
 ## The tools
 
 | Tool | Hardware? | What it does |
 |------|-----------|--------------|
-| `list_contracts` | no | List all 28 templates, kinds, installed paths and capture requirements. |
+| `list_contracts` | no | List all 28 template names by the kind of file they judge. With `name`, return that contract's YAML. |
 | `judge_contract` | no | Judge given observations against a timing contract. Replay / testing. |
 | `judge_serial` | no | Judge a given log string against a serial contract's expect/forbid. |
 | `judge_events` | no | Judge decoded events against temporal assertions (when/require/within, forbid/while/before). |

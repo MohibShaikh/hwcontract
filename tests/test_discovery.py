@@ -27,14 +27,17 @@ def test_cli_returns_with_stdin_still_open(tmp_path, args, expected):
                 proc.kill()
 
 
-def test_cli_json_matches_mcp_catalog(tmp_path):
+def test_mcp_catalog_has_every_cli_name_and_stays_small(tmp_path):
     result = subprocess.run([sys.executable, "-m", "hwcontract.server",
                              "--list-contracts", "--json"], cwd=tmp_path,
                             capture_output=True, text=True, timeout=10, check=True)
     cli = json.loads(result.stdout)
     response = server._call({"name": "list_contracts", "arguments": {}})
     assert not response["isError"]
-    assert json.loads(response["content"][0]["text"]) == cli
+    text = response["content"][0]["text"]
+    listed = [n.split()[0] for names in json.loads(text)["contracts"].values() for n in names]
+    assert sorted(listed) == sorted(e["name"] for e in cli)
+    assert len(text) < 1500 and str(contracts.EXAMPLES) not in text      # an agent reads all of it
     assert len(cli) == 28
     by_name = {e["name"]: e for e in cli}
     assert by_name["dshot"]["contract"] == "dshot600"

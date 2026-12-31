@@ -4,8 +4,8 @@ A contract is one YAML file that says what correct looks like on the wire.
 Keep project contracts in your project; the 28 templates in
 `hwcontract/examples/` ship with the package. The judges evaluate observations
 without touching hardware. Discover the library with `hwcontract --list-contracts`
-or the MCP `list_contracts` tool, then verify the closest template's numbers
-against your part. The list reports capture requirements as well as names:
+or the MCP `list_contracts` tool, print one with `hwcontract --show-contract NAME`,
+then verify the closest template's numbers against your part. The list reports capture requirements as well as names:
 a bundled template does not imply a working protocol capture adapter.
 
 Three kinds of contracts exist, judged by three different tools:
@@ -487,7 +487,7 @@ python3 -m hwcontract.demo ws2812b
 ```bash
 sigrok-cli --driver fx2lafw --channels D0 --config samplerate=24M \
     --samples 200000 -O csv > capture.csv
-hwcontract --check my.contract.yaml capture.csv --samplerate 24MHz
+hwcontract --check my.contract.yaml capture.csv      # the header states 24 MHz
 ```
 
    The capture is measured the way your edges say. Observations JSON from

@@ -199,3 +199,39 @@ def test_modern_lists_carry_the_required_caching_hints(method):
 def test_legacy_tools_list_is_unchanged():
     resp = serve_lines([json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})])[0]
     assert set(resp["result"]) == {"tools"}
+
+
+def test_list_contracts_with_a_name_returns_its_yaml():
+    _, body = call_result(serve_lines([json.dumps(frame(name="list_contracts",
+                                                        arguments={"name": "ws2812b"}))])[0])
+    assert "T1H, min: 650" in body["yaml"]
+
+
+def test_list_contracts_never_returns_a_file_that_is_not_a_contract(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "ROOT", str(tmp_path))
+    (tmp_path / ".env").write_text("TOKEN=hunter2\n")
+    resp = serve_lines([json.dumps(frame(name="list_contracts", arguments={"name": ".env"}))])[0]
+    result, text = call_result(resp)
+    assert result["isError"] and "hunter2" not in text
+
+
+@pytest.mark.parametrize("arguments, expected", [
+    ({"contract": "ws2812b", "path": "x.csv"}, "does not take 'contract', needs 'contract_path'"),
+    ({"contract_path": "ws2812b"}, "needs 'path'")])
+def test_wrong_arguments_name_the_right_ones(arguments, expected):
+    result, text = call_result(serve_lines([json.dumps(frame(name="judge_file",
+                                                             arguments=arguments))])[0])
+    assert result["isError"] and expected in text and "path (required)" in text
+
+
+def test_a_path_outside_the_root_says_which_folder_is_allowed(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "ROOT", str(tmp_path))
+    _, text = call_result(serve_lines([json.dumps(frame(name="judge_file", arguments={
+        "contract_path": "ws2812b", "path": "/etc/hosts"}))])[0])
+    assert str(tmp_path) in text and "HWCONTRACT_ROOT" in text
+
+
+def test_every_schema_property_is_a_real_argument():
+    import inspect
+    for name, tool in server.TOOLS.items():
+        assert set(tool["schema"]["properties"]) == set(inspect.signature(tool["fn"]).parameters), name

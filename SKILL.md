@@ -17,11 +17,16 @@ firmware, and prove the fix on a fresh capture.
 
 ## Workflow
 
-1. Find the contract: `hwcontract --list-contracts`. Match the exact chip and
-   revision. If none fits, write one from the datasheet (below).
-2. Judge the file: `hwcontract --check CONTRACT capture.csv --samplerate 24MHz`,
-   or a log, or a trace JSON. Over MCP: `judge_file`; with hardware attached,
-   `check_capture` or `check_serial`.
+Use the MCP tools if you have them, else the command line. One is enough: both
+give the same answer.
+
+1. Pick the contract for the exact chip and revision, such as `ws2812b` or
+   `dshot` (DShot600). Others: `list_contracts`, or `hwcontract --list-contracts`.
+   If none fits, write one from the datasheet (below).
+2. Judge the file once: `judge_file`, or `hwcontract --check ws2812b capture.csv`.
+   Add the samplerate only if the file's header does not state it. The result
+   already has the limits and their source, the measured min-max, and where the
+   bad pulses are. With hardware attached: `check_capture` or `check_serial`.
 3. Read the result (below), name the cause, change the firmware.
 4. Capture again from the new build and check again. Replaying an old capture
    says nothing about new firmware.
@@ -56,7 +61,8 @@ https://github.com/MohibShaikh/hwcontract/blob/main/docs/writing-contracts.md
 
 - Only PASS passes. MARGINAL (near a limit, or within one sample of it), FAIL
   and MISSING all fail.
-- `window` is the contract's min-max, `actual` the median. The hint counts
+- `window` is the contract's min-max, `actual` the median, `measured` the
+  min-max seen. The hint counts
   pulses out of window, gives their range and how far past the limit the
   worst is ("up to 2x max"); more than 1% out fails even when the median is
   clean.
@@ -69,6 +75,8 @@ https://github.com/MohibShaikh/hwcontract/blob/main/docs/writing-contracts.md
   bits per LED for RGBW). `--json` lists up to 20 per row.
 - Edges MISSING across the board, or everything unmatched: wrong
   `--samplerate`, or the wrong contract for this signal.
+- To see a contract's own YAML: `list_contracts` with `name`, or
+  `hwcontract --show-contract NAME`.
 
 ## Guardrails
 
