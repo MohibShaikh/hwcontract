@@ -1,6 +1,6 @@
 ---
 name: hwcontract
-description: Check a real hardware signal against the part's datasheet. Use when firmware drives a pulse protocol (LED strips, ESCs, PWM, any single-wire timing), prints a boot log, or toggles SPI lines, and there is a logic-analyzer capture, a serial log, or a board attached. Not for analog, power or wiring faults.
+description: Check a captured pulse signal against the part's datasheet limits. Use when firmware drives a single-wire pulse protocol (WS2812 LED strips, DShot ESCs, PWM) and there is a 0/1 logic-analyzer capture or an analyzer attached. Not for boot or serial logs with an unknown fault, SPI or I2C captures, analog, power or wiring faults.
 ---
 
 # hwcontract
@@ -8,13 +8,25 @@ description: Check a real hardware signal against the part's datasheet. Use when
 Turn "it's not working" into a located, measured spec violation, fix the
 firmware, and prove the fix on a fresh capture.
 
+## When to skip it
+
+- An unknown fault in a log: read the log. A serial contract only re-checks
+  lines you already know to expect or forbid, such as in CI.
+- A raw CS/SCK/MOSI capture: `--check` cannot read it. A short script is
+  faster than converting it.
+
 ## Workflow
 
-1. Find the contract: `hwcontract --list-contracts`. Match the exact chip and
-   revision. If none fits, write one from the datasheet (below).
-2. Judge the file: `hwcontract --check CONTRACT capture.csv --samplerate 24MHz`,
-   or a log, or a trace JSON. Over MCP: `judge_file`; with hardware attached,
-   `check_capture` or `check_serial`.
+Use the MCP tools if you have them, else the command line. One is enough: both
+give the same answer.
+
+1. Pick the contract for the exact chip and revision, such as `ws2812b` or
+   `dshot` (DShot600). Others: `list_contracts`, or `hwcontract --list-contracts`.
+   If none fits, write one from the datasheet (below).
+2. Judge the file once: `judge_file`, or `hwcontract --check ws2812b capture.csv`.
+   Add the samplerate only if the file's header does not state it. The result
+   already has the limits and their source, the measured min-max, and where the
+   bad pulses are. With hardware attached: `check_capture` or `check_serial`.
 3. Read the result (below), name the cause, change the firmware.
 4. Capture again from the new build and check again. Replaying an old capture
    says nothing about new firmware.
@@ -42,13 +54,15 @@ edges:
   capture: judge observations JSON from your own adapter.
 
 Serial contracts are `kind: serial` with `expect`/`forbid` regexes; double the
-backslashes (`"\\d+"`). Event contracts: `docs/writing-contracts.md`.
+backslashes (`"\\d+"`). Event contracts are explained online, not in the package:
+https://github.com/MohibShaikh/hwcontract/blob/main/docs/writing-contracts.md
 
 ## Reading results
 
 - Only PASS passes. MARGINAL (near a limit, or within one sample of it), FAIL
   and MISSING all fail.
-- `window` is the contract's min-max, `actual` the median. The hint counts
+- `window` is the contract's min-max, `actual` the median, `measured` the
+  min-max seen. The hint counts
   pulses out of window, gives their range and how far past the limit the
   worst is ("up to 2x max"); more than 1% out fails even when the median is
   clean.
@@ -56,11 +70,13 @@ backslashes (`"\\d+"`). Event contracts: `docs/writing-contracts.md`.
   outside every window of that kind), one row per width cluster. Often this
   is the bug: a stall, a glitch, a wrong rate. Out-of-window pulses that
   continue the same spread are in that row, so one problem is one row.
-- `first at 1.412ms (frame 0, after 1019 highs)` locates the first bad pulse.
-  For an LED strip the highs count is the bit index: LED 1019 // 24 = 42, bit
-  1019 % 24 = 11 (32 bits per LED for RGBW). `--json` lists up to 20 per row.
+- `first at 1.412ms (frame 0, bit 1019)` locates the first bad pulse, both from
+  0. On an LED strip that is LED 1019 // 24 = 42, its bit 1019 % 24 = 11 (32
+  bits per LED for RGBW). `--json` lists up to 20 per row.
 - Edges MISSING across the board, or everything unmatched: wrong
   `--samplerate`, or the wrong contract for this signal.
+- To see a contract's own YAML: `list_contracts` with `name`, or
+  `hwcontract --show-contract NAME`.
 
 ## Guardrails
 

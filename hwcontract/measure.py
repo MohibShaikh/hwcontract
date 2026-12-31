@@ -28,8 +28,9 @@ TOLERANCE. An edge never gives up its last pulses this way.
 
 Each pulse is located by its start time. When the contract has a frame
 delimiter (an open-ended edge longer than every bounded edge of its measure,
-like RESET), pulses also carry the frame number and how many highs of that
-frame came before them; for an LED strip that is the bit index.
+like RESET), pulses also carry the frame number, how many highs of that frame
+came before them, and the bit they belong to: a bit is one high and the low
+after it, from 0. A low before the frame's first high has no bit.
 """
 from bisect import bisect_left
 
@@ -134,10 +135,13 @@ def measure(contract, samples, dt_ns):
     unmatched = {m: [] for m, _ in spec.values()}
     t, frame, highs, prev, rise = 0.0, 0, 0, None, None
 
-    def at(width, start, where=None):
+    def at(width, start, where=None, low=False):
         p = {"width_ns": round(width), "t_ns": round(start)}
         if delimiters:
             p["frame"], p["highs_before"] = where or (frame, highs)
+            bit = p["highs_before"] - low            # a low follows its own bit's high
+            if bit >= 0:
+                p["bit"] = bit
         return p
 
     all_runs = runs(samples, dt_ns)
@@ -151,7 +155,7 @@ def measure(contract, samples, dt_ns):
                         or w < edges[name]["min"]):
             name = None                              # true width unknown, at least w
         elif candidates:
-            p = at(w, t)
+            p = at(w, t, low=not level)
             if cut_off:
                 p["cut_off"] = True                  # seen only in part
             (pulses[name] if name else unmatched[kind]).append(p)

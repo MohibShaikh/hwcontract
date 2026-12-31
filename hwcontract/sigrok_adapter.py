@@ -126,6 +126,22 @@ def observe(samples, dt_ns, high_split=HIGH_SPLIT, low_split=LOW_SPLIT, reset_ns
     return out
 
 
+_RATE_COMMENT = re.compile(r"[;#]\s*Samplerate:\s*(\S.*?)\s*")
+
+
+def header_samplerate(raw):
+    """The rate sigrok-cli/PulseView wrote in a CSV preamble ('; Samplerate:
+    8 MHz'), as text, or None. Only comment lines before the first sample count."""
+    for line in raw[:65536].decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if line and not line.startswith(("#", ";")):
+            return None
+        m = _RATE_COMMENT.fullmatch(line)
+        if m:
+            return m.group(1)
+    return None
+
+
 def _read_csv_lines(lines, source):
     """One sample per row, with sigrok's comments and optional logic label."""
     samples = []

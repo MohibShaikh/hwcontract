@@ -12,12 +12,14 @@ import re
 import textwrap
 
 from hwcontract import serial_adapter
+from hwcontract.contracts import about
 from hwcontract.jsontrace import from_traceevents
 from hwcontract.judge import (FAIL, MARGINAL, load_contract, out_of_window, render,
                               render_verdict, run, run_serial, sha256_of,
                               validate_judge_contract, verdict)
 from hwcontract.measure import CLUSTER_RATIO, TOLERANCE, measure, measures
-from hwcontract.sigrok_adapter import positive_finite, read_csv, sample_period
+from hwcontract.sigrok_adapter import (header_samplerate, positive_finite, read_csv,
+                                       sample_period)
 from hwcontract.temporal import judge_events, normalize_events, render_events
 
 MAX_LOCATIONS = 20                  # located pulses kept per row
@@ -50,11 +52,11 @@ def _fmt_t(ns):
 
 
 def _where(p):
-    """'at 1.234ms (frame 0, after 1019 highs)' for one located pulse."""
+    """'at 1.234ms (frame 0, bit 1019)' for one located pulse."""
     out = f"at {_fmt_t(p['t_ns'])}"
     if "frame" in p:
-        h = p["highs_before"]
-        out += f" (frame {p['frame']}, after {h} high{'' if h == 1 else 's'})"
+        bit = f"bit {p['bit']}" if "bit" in p else "before the first bit"
+        out += f" (frame {p['frame']}, {bit})"
     return out
 
 
@@ -147,6 +149,25 @@ def judge_samples(c, samples, samplerate):
     return results, ok, {"samplerate_hz": samplerate}, notes
 
 
+def _rate(raw, given):
+    """(samplerate, notes): the rate the file states, else the given one. Every
+    width scales with it, so a given rate that disagrees is refused."""
+    text = header_samplerate(raw)
+    try:
+        written = positive_finite(parse_hz(text), "samplerate") if text else None
+    except ValueError:                                  # a preamble we cannot read
+        written = None
+    if given is None:
+        if written is None:
+            raise ValueError("a 0/1 CSV has no time base: pass the samplerate it was "
+                             "captured at (--samplerate HZ)")
+        return written, [f"samplerate {_fmt_hz(written)} read from the file's header."]
+    if written is not None and positive_finite(parse_hz(given), "samplerate") != written:
+        raise ValueError(f"samplerate {given} disagrees with the {_fmt_hz(written)} written in "
+                         "the file's header. Leave samplerate out to use the header's.")
+    return given, []
+
+
 def check_file(contract_path, path, samplerate=None, kind=None):
     """(verdict, table, notes) for one file. kind defaults to the contract's;
     a caller that already knows what the file is passes it, and a contract of
@@ -167,18 +188,22 @@ def check_file(contract_path, path, samplerate=None, kind=None):
         table = render(results)
     else:
         validate_judge_contract(c, "timing")            # before the CSV is read
-        if samplerate is None:
-            raise ValueError("a 0/1 CSV has no time base: pass the samplerate it was "
-                             "captured at (--samplerate HZ)")
-        results, ok, params, notes = judge_samples(c, read_csv(path), samplerate)
+        samplerate, notes = _rate(raw, samplerate)
+        results, ok, params, more = judge_samples(c, read_csv(path), samplerate)
+        notes += more
         table = render(results)
     v = verdict(contract_path, results, ok, input_kind=kind, input_sha256=sha256_of(raw),
-                file=str(path), **params)
+                file=str(path), contract=about(contract_path), **params)
     return v, table, notes
 
 
 def report(v, table, notes=()):
-    """The human-readable form: verdict line, table, then any notes."""
-    return render_verdict(v, table) + "".join(
+    """The human-readable form: verdict line, table, where the limits come
+    from, then any notes."""
+    c = v["contract"]
+    room = f", headroom {c['headroom_pct']}%" if c["headroom_pct"] is not None else ""
+    limits = f"limits: {c['name']}{room}. {c['about']}".rstrip()
+    return render_verdict(v, table) + "\n\n" + textwrap.fill(
+        limits, 78, subsequent_indent=" " * 8) + "".join(
         "\n\n" + textwrap.fill(n, 78, initial_indent="note: ", subsequent_indent=" " * 6)
         for n in notes)

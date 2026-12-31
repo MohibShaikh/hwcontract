@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pytest-hwcontract"
-version = "0.1.4"
+version = "0.1.5"
 description = "pytest integration for hwcontract: judge hardware timing and serial captures as tests"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -18,7 +18,7 @@ classifiers = [
   "Topic :: Software Development :: Testing",
   "Topic :: System :: Hardware",
 ]
-dependencies = ["pytest>=7", "hwcontract>=0.6.1"]
+dependencies = ["pytest>=7", "hwcontract>=0.6.2"]
 
 [project.entry-points.pytest11]
 hwcontract = "pytest_hwcontract.plugin"

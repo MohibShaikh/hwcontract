@@ -50,12 +50,44 @@ def list_contracts():
         elif kind == "events":
             adapter = "trace JSON: --check; raw CS/SCK/MOSI edges, see writing-contracts guide"
         elif _measurable(contract):
-            adapter = "0/1 CSV: --check --samplerate HZ; live: MCP check_capture (sigrok)"
+            adapter = "0/1 CSV: --check; live: MCP check_capture (sigrok)"
         else:
             adapter = "observations JSON: --check; edges need measure: to judge a CSV"
         entries.append({"name": name, "contract": contract["contract"],
                         "kind": kind, "path": str(path), "capture_path": adapter})
     return entries
+
+
+def contract_text(path):
+    """The YAML itself, comments included. Validated first, so this never
+    returns a file that is not a contract."""
+    load_contract(path)
+    return Path(path).read_text(encoding="utf-8")
+
+
+def about(path):
+    """{name, headroom_pct, about}: about is the file's leading comment, where
+    the bundled contracts say which datasheet the limits come from."""
+    lines = []
+    for line in contract_text(path).splitlines():
+        if not line.startswith("#"):
+            break
+        lines.append(line.lstrip("# ").rstrip())
+    c = load_contract(path)
+    return {"name": c["contract"], "headroom_pct": c.get("headroom_pct"),
+            "about": " ".join(filter(None, lines))[:600]}
+
+
+def catalog():
+    """Bundled names grouped by the file each one judges. Small on purpose: an
+    agent reads all of it to pick one name."""
+    groups = {}
+    for e in list_contracts():
+        label = e["name"] if e["contract"] == e["name"] else f"{e['name']} ({e['contract']})"
+        groups.setdefault(e["capture_path"], []).append(label)
+    return {"contracts": groups,
+            "limits": "call list_contracts with name to see one contract's YAML",
+            "judge": "pass a name to judge_file as contract_path"}
 
 
 def resolve_contract(value, root):
@@ -75,7 +107,8 @@ def resolve_contract(value, root):
     if value in {str(p) for p in bundled.values()}:
         return value
     if resolved != root and root not in resolved.parents:
-        raise ValueError(f"path escapes allowed root: {value}")
+        raise ValueError(f"path escapes allowed root: {value}. Files must be under {root}; "
+                         "set HWCONTRACT_ROOT for the server to allow another folder")
     # lexists semantics: even a broken local symlink must not silently select
     # a different bundled contract instead of the user's intended file.
     if candidate.exists() or candidate.is_symlink():

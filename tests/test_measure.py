@@ -48,7 +48,23 @@ def test_a_bad_pulse_is_blamed_on_the_nearest_edge_and_located():
     assert not ok and by["SPACE"]["status"] == "FAIL"
     assert by["SPACE"]["locations"][0]["frame"] == 1               # the second frame
     assert by["SPACE"]["locations"][0]["highs_before"] == 1
+    assert by["SPACE"]["locations"][0]["bit"] == 0                 # the low of the frame's first bit
     assert "first at " in by["SPACE"]["hint"]
+
+
+def test_a_bad_high_and_the_low_after_it_are_the_same_bit():
+    s = pulse(150000, 0) + pulse(3000, 1) + pulse(4000, 0) + pulse(5000, 1) + pulse(5200, 0)
+    s += pulse(3000, 1) + pulse(150000, 0) + [1]
+    results, _, _, _ = judge_samples(SENSOR, s, SR)
+    by = {r["edge"]: r for r in results}
+    high = next(r for n, r in by.items() if n in ("ZERO", "ONE") and r.get("locations"))
+    assert high["locations"][0]["bit"] == by["SPACE"]["locations"][0]["bit"] == 1
+
+
+def test_a_low_before_the_first_high_of_a_frame_has_no_bit():
+    s = pulse(150000, 0) + pulse(3000, 1) + pulse(150000, 0) + pulse(3000, 1) + [0]
+    _, pulses, _ = measure(SENSOR, s, 1e9 / SR)
+    assert ["bit" in p for p in pulses["GAP"]] == [False, True]
 
 
 def test_a_run_near_no_edge_is_unmatched_and_fails():
@@ -123,7 +139,7 @@ def test_a_period_is_located_where_it_starts():
     results, ok, _, _ = judge_samples(part, s, SR)
     loc = {r["edge"]: r for r in results}["BIT"]["locations"][0]
     assert not ok and loc["width_ns"] == 4500
-    assert (loc["frame"], loc["highs_before"]) == (0, 1)          # starts at the second high
+    assert (loc["frame"], loc["highs_before"], loc["bit"]) == (0, 1, 1)   # starts at the second high
 
 
 def test_partial_runs_at_the_capture_ends_are_not_judged():

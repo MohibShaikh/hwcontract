@@ -39,14 +39,14 @@ it buckets with WS2812-family thresholds unless you pass others, e.g. DShot600:
 A failing verdict reads like the CLI's:
 
 ```
-AssertionError: verdict: FAIL  hwcontract 0.6.1  sha256: contract 3b714248c15e, input fcc02d743809
-edge      window     typ   actual  status    hint
----------------------------------------------------------------------
-T0H      250-550     400      333  PASS
-T0L     700-1000     850      792  PASS
-T1H      650-950     800      708  MARGINAL  only 58ns from min; nudge toward typ 800
-T1L      300-600     450      583  MARGINAL  within one sample (41.7ns) of max; capture at a higher samplerate to resolve
-RESET    >=50000   50000    60583  PASS
+AssertionError: verdict: FAIL  hwcontract 0.6.2  sha256: contract 3b714248c15e, input 1f04a954b7f7
+edge      window     typ   actual    measured  status    hint
+---------------------------------------------------------------------------------
+T0H      250-550     400      333     333-333  PASS
+T0L     700-1000     850      792     792-792  PASS
+T1H      650-950     800      708     708-708  MARGINAL  only 58ns from min; nudge toward typ 800
+T1L      300-600     450      583     583-583  MARGINAL  within one sample (41.7ns) of max; capture at a higher samplerate to resolve
+RESET    >=50000   50000    60583 60583-60583  PASS
 ```
 
 ## Why marginal fails

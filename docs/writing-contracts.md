@@ -4,8 +4,8 @@ A contract is one YAML file that says what correct looks like on the wire.
 Keep project contracts in your project; the 28 templates in
 `hwcontract/examples/` ship with the package. The judges evaluate observations
 without touching hardware. Discover the library with `hwcontract --list-contracts`
-or the MCP `list_contracts` tool, then verify the closest template's numbers
-against your part. The list reports capture requirements as well as names:
+or the MCP `list_contracts` tool, print one with `hwcontract --show-contract NAME`,
+then verify the closest template's numbers against your part. The list reports capture requirements as well as names:
 a bundled template does not imply a working protocol capture adapter.
 
 Three kinds of contracts exist, judged by three different tools:
@@ -138,9 +138,10 @@ How every run is placed:
 
 Every failing row locates its pulses: the start time in the capture, and when
 the contract has a frame delimiter (an open-ended edge longer than every
-bounded edge of its measure, like `RESET`) the frame number and how many highs
-of that frame came before. For an LED strip that count is the bit index, so
-`after 1019 highs` is LED 42, bit 11. `--json` keeps up to 20 locations per row.
+bounded edge of its measure, like `RESET`) the frame number and the bit, both
+from 0. A bit is one high pulse and the low after it. On an LED strip with 24
+bits per LED, `bit 1019` is LED 42, bit 11. `--json` keeps up to 20 locations
+per row.
 
 Edges that cannot be read from one line (I2C setup/hold, STEP/DIR timing,
 servo positions that are different commands) have no `measure:`; judge them
@@ -486,7 +487,7 @@ python3 -m hwcontract.demo ws2812b
 ```bash
 sigrok-cli --driver fx2lafw --channels D0 --config samplerate=24M \
     --samples 200000 -O csv > capture.csv
-hwcontract --check my.contract.yaml capture.csv --samplerate 24MHz
+hwcontract --check my.contract.yaml capture.csv      # the header states 24 MHz
 ```
 
    The capture is measured the way your edges say. Observations JSON from
