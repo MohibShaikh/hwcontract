@@ -39,10 +39,10 @@ SERIAL_CAP = 1_000_000
 # MARGINAL (p50 in spec, tails out); beyond it the edge FAILs outright.
 VIOLATION_FAIL_PCT = 1.0
 
-_TIMING_KEYS = {"contract", "kind", "unit", "headroom_pct", "edges"}
+_TIMING_KEYS = {"contract", "kind", "unit", "headroom_pct", "edges", "bits_per_frame"}
 _SERIAL_KEYS = {"contract", "kind", "expect", "forbid"}
 _EVENTS_KEYS = {"contract", "kind", "assertions"}
-_EDGE_KEYS = {"name", "min", "typ", "max", "measure", "after", "required"}
+_EDGE_KEYS = {"name", "min", "typ", "max", "measure", "after", "required", "bit"}
 MEASURES = ("high", "low", "period")   # what an edge times on a 0/1 capture
 _ASSERTION_KEYS = {"name", "when", "require", "within", "forbid", "while", "before"}
 
@@ -265,6 +265,9 @@ def validate_contract(contract):
         headroom = _num(contract.get("headroom_pct"), "headroom_pct", problems)
         if headroom is not None and headroom > 100:
             problems.append(f"headroom_pct must be <= 100, got {headroom!r}")
+        bits = contract.get("bits_per_frame", 1)
+        if isinstance(bits, bool) or not isinstance(bits, int) or bits < 1:
+            problems.append(f"bits_per_frame must be a whole number >= 1, got {bits!r}")
         edges = contract.get("edges")
         if not isinstance(edges, list) or not edges:
             problems.append("'edges' must be a non-empty list")
@@ -295,6 +298,11 @@ def validate_contract(contract):
                 problems.append(f"edges[{ename or i}]: typ {typ} > max {hi}")
             if not isinstance(edge.get("required", True), bool):
                 problems.append(f"edges[{ename or i}].required must be true or false")
+            if not isinstance(edge.get("bit", True), bool):
+                problems.append(f"edges[{ename or i}].bit must be true or false")
+            elif "bit" in edge and edge.get("measure", "high") != "high":
+                problems.append(f"edges[{ename or i}].bit is for high edges: a bit is one high "
+                                "and the low after it")
             if "measure" in edge and edge["measure"] not in MEASURES:
                 problems.append(f"edges[{ename or i}].measure must be one of {', '.join(MEASURES)}, "
                                 f"got {edge['measure']!r}")
@@ -565,8 +573,30 @@ def _observations_by_name(observations):
     return by_name
 
 
-def run(contract, observations):
-    """Return (results, ok). ok is False on FAIL, MISSING, and MARGINAL: marginal is a fail."""
+def _frame_row(want, frames):
+    """The row for bits_per_frame. One frame with a bit missing or extra is a
+    wrong frame, however many good ones surround it, so there is no MARGINAL."""
+    row = {"edge": "bits per frame", "typ": want, "actual": None, "status": MISSING}
+    if frames is None:
+        return {**row, "hint": "observations do not count bits; judge the 0/1 capture itself"}
+    if not frames:
+        return {**row, "hint": "no whole frame in this capture; one needs idle before and after it"}
+    counts = [f["bits"] for f in frames]
+    wrong = [f for f in frames if f["bits"] != want]
+    row.update(actual=max(sorted(set(counts)), key=counts.count), count=len(frames),
+               min=min(counts), max=max(counts), status=FAIL if wrong else PASS, hint="")
+    if wrong:
+        seen = sorted({f["bits"] for f in wrong})
+        shown = ", ".join(map(str, seen)) if len(seen) < 4 else f"{seen[0]}-{seen[-1]}"
+        row["hint"] = (f"{len(wrong)} of {len(frames)} whole frames "
+                       f"{'has' if len(wrong) == 1 else 'have'} {shown} bits, not {want}")
+        row["locations"] = wrong
+    return row
+
+
+def run(contract, observations, frames=None):
+    """Return (results, ok). ok is False on FAIL, MISSING, and MARGINAL: marginal is a fail.
+    frames is what measure_frames() counted, for a contract with bits_per_frame."""
     validate_judge_contract(contract, "timing")
     by_name = _observations_by_name(observations)
     results, ok = [], True
@@ -587,6 +617,9 @@ def run(contract, observations):
                 row["violations"], row["violation_pct"] = violations, pct
                 row["unresolved"] = unresolved
         results.append(row)
+    if "bits_per_frame" in contract:
+        results.append(_frame_row(contract["bits_per_frame"], frames))
+        ok = ok and results[-1]["status"] == PASS
     return results, ok
 
 

@@ -11,13 +11,14 @@ import json
 import re
 import textwrap
 
-from hwcontract import serial_adapter
+from hwcontract import __version__, serial_adapter
 from hwcontract.contracts import about
 from hwcontract.jsontrace import from_traceevents
 from hwcontract.judge import (FAIL, MARGINAL, load_contract, out_of_window, render,
                               render_verdict, run, run_serial, sha256_of,
                               validate_judge_contract, verdict)
-from hwcontract.measure import CLUSTER_RATIO, TOLERANCE, measure, measures
+from hwcontract.measure import CLUSTER_RATIO, TOLERANCE, measure_frames, measures
+from hwcontract.odd import find_odd
 from hwcontract.sigrok_adapter import (header_samplerate, positive_finite, read_csv,
                                        sample_period)
 from hwcontract.temporal import judge_events, normalize_events, render_events
@@ -101,11 +102,17 @@ def judge_samples(c, samples, samplerate):
     samplerate = positive_finite(parse_hz(samplerate), "samplerate")
     samplerate = int(samplerate) if samplerate.is_integer() else samplerate
     dt_ns = sample_period(samplerate)
-    observations, pulses, unmatched = measure(c, samples, dt_ns)
-    results, ok = run(c, observations)
+    observations, pulses, unmatched, frames = measure_frames(c, samples, dt_ns)
+    results, ok = run(c, observations, frames)
     edges, spec = {e["name"]: e for e in c["edges"]}, measures(c)
     blamed = {}                                     # measure -> [(edge, out-of-window widths)]
     for row in results:
+        if row["edge"] not in edges:                    # bits per frame, which is no pulse
+            if row["status"] == FAIL:
+                first = row["locations"][0]
+                row["hint"] += f"; first at {_fmt_t(first['t_ns'])} (frame {first['frame']})"
+                row["locations"] = row["locations"][:MAX_LOCATIONS]
+            continue
         ps = pulses.get(row["edge"], [])
         cut = sum(1 for p in ps if p.get("cut_off"))
         if cut and cut < len(ps):        # the idle a capture starts or ends in
@@ -195,6 +202,50 @@ def check_file(contract_path, path, samplerate=None, kind=None):
     v = verdict(contract_path, results, ok, input_kind=kind, input_sha256=sha256_of(raw),
                 file=str(path), contract=about(contract_path), **params)
     return v, table, notes
+
+
+ODD_NOTE = ("Nothing was judged: this is what stands out against the rest of the capture, not "
+            "what is wrong. A signal that is wrong the same way every time shows nothing here. "
+            "To judge it, write a contract from the part's datasheet.")
+
+
+def odd_file(path, samplerate=None):
+    """What stands out in a 0/1 capture CSV, with no contract. There is no
+    verdict in it on purpose."""
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    samplerate, notes = _rate(raw, samplerate)
+    hz = positive_finite(parse_hz(samplerate), "samplerate")
+    return {"judged": False, **find_odd(read_csv(path), sample_period(hz)),
+            "notes": [ODD_NOTE] + notes, "file": str(path), "samplerate_hz": hz,
+            "input_sha256": sha256_of(raw), "hwcontract_version": __version__}
+
+
+def odd_report(r):
+    """The human-readable form of odd_file()."""
+    lines = [f"no contract, nothing judged  hwcontract {r['hwcontract_version']}  "
+             f"sha256: input {r['input_sha256'][:12]}"]
+    f = r["frames"]
+    if f:
+        n = f["highs_per_frame"]
+        each = f"{n[0]}" if len(n) == 1 else f"{n[0]}-{n[-1]}" if n else "?"
+        lines.append(f"frames: {f['whole']} whole, {each} high pulses each, split by "
+                     f"{f['idle']}s of {f['idle_ns'][0]}-{f['idle_ns'][1]}ns")
+    else:
+        lines.append("frames: no repeating idle found")
+    lines += [f"usual: {u['measure']:<4} {u['text']}  x{u['count']}" for u in r["usual"]]
+    for o in r["odd"]:
+        first = o["locations"][0]
+        where = (_where(first) if o["what"].endswith("width") else
+                 f"at {_fmt_t(first['t_ns'])} (frame {first['frame']})")
+        lines.append(f"odd:   {o['why']}; first {where}")
+    if r["more"]:
+        lines.append(f"       and {r['more']} more, less rare")
+    if not r["odd"]:
+        lines.append("odd:   nothing stands out")
+    return "\n".join(lines) + "".join(
+        "\n\n" + textwrap.fill(n, 78, initial_indent="note: ", subsequent_indent=" " * 6)
+        for n in r["notes"])
 
 
 def report(v, table, notes=()):

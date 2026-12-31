@@ -120,7 +120,8 @@ CLI or MCP verdict for a production check.
 - **Every pulse is accounted for.** Each one lands on the edge whose window
   holds it, or is blamed on the nearest window within 2x; a pulse the contract
   cannot explain fails as `unmatched`, one row per spread of widths. Failing rows say where: the time, and
-  with a frame delimiter such as RESET, the frame and the bit. The tool reports facts; the model
+  with a frame delimiter such as RESET, the frame and the bit. Add
+  `bits_per_frame` and a frame with a dropped bit fails too. The tool reports facts; the model
   reading them brings the protocol knowledge.
 - **Temporal assertions on normalized events.** Raw pin transitions feed
   `spi-frame`; decoder annotations need contracts matching the decoder's
@@ -152,6 +153,7 @@ hwcontract --list-contracts         # names, kinds, capture requirements
 hwcontract --list-contracts --json  # also includes absolute installed paths
 hwcontract --show-contract ws2812b  # one contract's limits, as YAML
 hwcontract --check ws2812b capture.csv --samplerate 24MHz   # judge a file you have
+hwcontract --find-odd capture.csv --samplerate 24MHz        # no datasheet: what stands out
 ```
 
 `--check` reads the file by the contract's kind: a 0/1 capture CSV (measured
@@ -160,6 +162,11 @@ serial, a trace for events. It exits 0 on PASS and 1 on FAIL, and `--json`
 prints the full verdict with every failing pulse's location. A CSV from sigrok
 states its samplerate in the header, so you can leave `--samplerate` out. A
 rate that disagrees with the header is an error.
+
+`--find-odd` is for a part you have no numbers for. It lists rare pulse widths,
+frames with a bit missing and unusual gaps, and where they are. It gives no
+verdict: a signal that is wrong the same way every time shows nothing. See
+[No datasheet](https://github.com/MohibShaikh/hwcontract/blob/main/docs/writing-contracts.md#no-datasheet).
 
 These commands exit immediately. Bare `hwcontract` starts the MCP stdio server
 and waits for JSON-RPC requests on stdin.
@@ -226,6 +233,7 @@ The lower-level `judge` and `temporal` module CLIs still take file paths.
 | `judge_serial` | no | Judge a given log string against a serial contract's expect/forbid. |
 | `judge_events` | no | Judge decoded events against temporal assertions (when/require/within, forbid/while/before). |
 | `judge_file` | no | Judge a saved capture CSV, observations JSON, log or trace under `HWCONTRACT_ROOT`; same as `hwcontract --check`. |
+| `find_odd` | no | List what stands out in a saved 0/1 capture, with no contract and no verdict; same as `hwcontract --find-odd`. |
 | `check_capture` | yes | Capture one live line **and** judge it against any measurable timing contract, one call. `check_ws2812` / `check_dshot` are aliases. |
 | `capture_ws2812` | yes | Just capture → WS2812-bucketed observations (no judging). |
 | `check_serial` | yes | Read a serial port for N seconds and judge the log. |
@@ -289,6 +297,7 @@ retain the firmware revision, capture parameters and verdict evidence together.
 - **`sigrok_adapter.py`.** Reads 0/1 captures from CSV or live sigrok; its fixed WS2812 bucketing backs `capture_ws2812`.
 - **`serial_adapter.py`.** Captures a serial log, or replays a saved one.
 - **`measure.py`.** Turns a 0/1 capture into observations the way a contract's edges say, and locates every pulse. No protocol tables.
+- **`odd.py`.** Finds what breaks a capture's own pattern, with no contract.
 - **`check.py`.** Judges a capture, log or trace by its contract's kind. Shared by `hwcontract --check`, the MCP tools, the pytest plugin and the GitHub Action.
 - **`server.py`.** The MCP server, stdio and HTTP JSON-RPC, stdlib only.
 - **`*.contract.yaml`.** What "correct" looks like. Human-editable, and they double as regression tests.

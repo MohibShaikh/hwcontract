@@ -29,7 +29,7 @@ from hwcontract.measure import measures
 from hwcontract.sigrok_adapter import capture, observe
 from hwcontract.temporal import judge_events, render_events
 from hwcontract import serial_adapter
-from hwcontract.check import check_file, judge_samples, report
+from hwcontract.check import check_file, judge_samples, odd_file, odd_report, report
 from hwcontract.contracts import (catalog, cli_contract, contract_text, list_contracts,
                                   resolve_contract)
 
@@ -46,7 +46,8 @@ INSTRUCTIONS = ("To check a saved logic-analyzer capture, call judge_file once w
                 "names. Best on a 0/1 capture of one line. Not for finding an unknown fault in "
                 "a log: a serial contract only re-checks lines you already know. check_ and "
                 "capture_ tools need an analyzer or serial port attached. A contract you write "
-                "from a datasheet works the same as a bundled one.")
+                "from a datasheet works the same as a bundled one. With no datasheet, "
+                "find_odd lists what stands out.")
 
 # _meta keys: the first two are required on every modern request, the third is
 # what a modern result answers with.
@@ -150,6 +151,10 @@ def tool_judge_file(contract_path, path, samplerate=None):
             "results": v["results"], "table": table, "notes": notes, "evidence": ev}
 
 
+def tool_find_odd(path, samplerate=None):
+    return odd_file(_file(path), samplerate)
+
+
 def tool_list_contracts(name=None):
     if name is None:
         return catalog()
@@ -233,6 +238,16 @@ TOOLS = {
                    "properties": {"contract_path": _CONTRACT, "path": _FILE,
                                   "samplerate": _RATE},
                    "required": ["contract_path", "path"]},
+    },
+    "find_odd": {
+        "fn": tool_find_odd,
+        "description": "For a saved 0/1 capture CSV of a part with no datasheet: list what "
+                       "breaks the capture's own pattern (rare pulse widths, frames with a bit "
+                       "missing or extra, unusual gaps) and where. Not a verdict: a signal that "
+                       "is wrong every time shows nothing. With a datasheet, write a contract "
+                       "and use judge_file. No hardware.",
+        "schema": {"type": "object", "properties": {"path": _FILE, "samplerate": _RATE},
+                   "required": ["path"]},
     },
     "capture_ws2812": {
         "fn": tool_capture_ws2812,
@@ -671,6 +686,9 @@ and pass its path to --check. Each edge says what it measures on the line:
                                  e.g. a bit period TH+TL)
   after: EDGE      only the run right after EDGE (T1L is after T1H)
   required: false  explains pulses when present, absence is not MISSING
+  bit: false       a wake or start pulse: this high is not a data bit
+  bits_per_frame: 24   (next to headroom_pct) fails a frame with a bit missing or
+                   extra. Needs an edge for the idle between frames, like GAP
   T0H/T1H/T0L/T1L/RESET need no measure. To start from a bundled contract:
   hwcontract --show-contract ws2812b > my-part.contract.yaml
 
@@ -684,10 +702,13 @@ or end counts only for an open-ended edge, once it reaches that edge's min,
 and only when the capture holds no complete run of that edge.
 
 failing rows locate their pulses: "at 1.4ms (frame 2, bit 1019)" is the time in
-the capture, the frame (counted at each reset-like gap: an open-ended low edge
-such as RESET) and the bit, both from 0. A bit is one high pulse and the low
-after it. On an LED strip bit 1019 is LED 1019 // 24 = 42, its bit 1019 % 24 = 11.
+the capture, the frame (counted at each reset-like gap: an open-ended edge such
+as RESET) and the bit, both from 0. A bit is one high pulse and the low after
+it; the idle between frames is not one, even on a line that rests high. On an LED strip bit 1019 is LED 1019 // 24 = 42, its bit 1019 % 24 = 11.
 The table shows the first; --json lists up to 20 per row.
+
+no datasheet either: hwcontract --find-odd FILE lists what breaks the capture's
+own pattern and where. It is not a verdict, and exits 0 whatever it finds.
 
 demos: python -m hwcontract.demo ws2812b (downloaded real capture),
        python -m hwcontract.demo spi (offline synthetic frames)"""
@@ -709,19 +730,22 @@ def main(argv=None):
                        help="judge one file against a contract (bundled name or path): a 0/1 "
                             "capture CSV or observations JSON for timing, a log for serial, a "
                             "trace for events. Exit 0 on PASS, 1 on FAIL")
+    modes.add_argument("--find-odd", metavar="FILE",
+                       help="no contract: list what stands out in a 0/1 capture CSV, rare pulse "
+                            "widths, frames with a bit missing, unusual gaps. Not a verdict")
     parser.add_argument("--samplerate", metavar="HZ",
-                        help="with --check on a capture CSV: the rate it was taken at "
+                        help="with --check or --find-odd on a capture CSV: the rate it was taken at "
                              "(24000000, 24e6 or 24MHz). Not needed when the file's header "
                              "states it, as sigrok's does")
-    parser.add_argument("--json", action="store_true", help="emit --list-contracts or --check as JSON")
+    parser.add_argument("--json", action="store_true", help="emit --list-contracts, --check or --find-odd as JSON")
     args, extra = parser.parse_known_args(argv)
     if extra:           # 'hwcontract list', 'hwcontract check ...': there are no subcommands
         parser.error(f"unrecognized arguments: {' '.join(extra)}. hwcontract takes flags only: "
-                     "--list-contracts, --check CONTRACT FILE --samplerate HZ, --help")
-    if args.json and not (args.list_contracts or args.check):
-        parser.error("--json requires --list-contracts or --check")
-    if args.samplerate is not None and not args.check:
-        parser.error("--samplerate requires --check")
+                     "--list-contracts, --check CONTRACT FILE --samplerate HZ, --find-odd FILE, --help")
+    if args.json and not (args.list_contracts or args.check or args.find_odd):
+        parser.error("--json requires --list-contracts, --check or --find-odd")
+    if args.samplerate is not None and not (args.check or args.find_odd):
+        parser.error("--samplerate requires --check or --find-odd")
     if args.http is not None and not 1 <= args.http <= 65535:
         parser.error("--http PORT must be between 1 and 65535")
     if args.selftest:
@@ -738,6 +762,12 @@ def main(argv=None):
         if not (v["ok"] or args.json):
             print("\nthe check ran; exit status 1 means the signal failed it")
         sys.exit(0 if v["ok"] else 1)
+    elif args.find_odd:
+        try:
+            r = odd_file(args.find_odd, args.samplerate)
+        except (OSError, ValueError) as e:
+            parser.exit(2, f"hwcontract: {e}\n")
+        print(json.dumps(r, indent=2) if args.json else odd_report(r))
     elif args.show_contract:
         try:
             print(contract_text(cli_contract(args.show_contract)), end="")
