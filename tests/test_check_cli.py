@@ -104,7 +104,7 @@ def test_events_trace(tmp_path):
 @pytest.mark.parametrize("args, diagnostic", [
     (["--check", "nope", "x.csv"], "no contract"),
     (["--check", "ws2812", "missing.csv", "--samplerate", "24000000"], "missing.csv"),
-    (["--samplerate", "24000000"], "--samplerate requires --check"),
+    (["--samplerate", "24000000"], "--samplerate requires --check or --find-odd"),
     (["list"], "hwcontract takes flags only: --list-contracts"),      # no subcommands
 ])
 def test_usage_errors_have_no_traceback(tmp_path, args, diagnostic):

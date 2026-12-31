@@ -30,7 +30,9 @@ Each pulse is located by its start time. When the contract has a frame
 delimiter (an open-ended edge longer than every bounded edge of its measure,
 like RESET), pulses also carry the frame number, how many highs of that frame
 came before them, and the bit they belong to: a bit is one high and the low
-after it, from 0. A low before the frame's first high has no bit.
+after it, from 0. A low before the frame's first high has no bit. The idle
+between frames is never a bit, on a line that rests high as on one that rests
+low, and neither is a high whose edge says `bit: false` (a wake or start pulse).
 """
 from bisect import bisect_left
 
@@ -60,6 +62,10 @@ def measures(contract):
         raise ValueError(f"edges {', '.join(missing)} of {contract['contract']!r} do not say "
                          "what they measure on a 0/1 capture: give each one measure: high, "
                          "low or period, or judge observations JSON instead")
+    if "bits_per_frame" in contract and not _delimiters(out, {e["name"]: e for e in contract["edges"]}):
+        raise ValueError(f"bits_per_frame of {contract['contract']!r} needs an edge that ends a "
+                         "frame: the idle between frames, with max: null and a min longer than "
+                         "every other edge of its measure")
     return out
 
 
@@ -126,6 +132,13 @@ def measure(contract, samples, dt_ns):
     the edge has whole ones), unmatched each measure to the
     located runs that no edge explains. A period that would span a frame
     delimiter is not measured: the gap is its own edge, not a long period."""
+    return measure_frames(contract, samples, dt_ns)[:3]
+
+
+def measure_frames(contract, samples, dt_ns):
+    """measure(), plus the whole frames as [{frame, t_ns, bits}]. A frame is
+    whole when idle was seen on both sides of it: one cut off by the capture's
+    start or end has an unknown number of bits and is left out."""
     spec = measures(contract)
     edges = {e["name"]: e for e in contract["edges"]}
     delimiters = _delimiters(spec, edges)
@@ -133,14 +146,17 @@ def measure(contract, samples, dt_ns):
     periods = by_measure.get("period", [])
     pulses = {name: [] for name in spec}
     unmatched = {m: [] for m, _ in spec.values()}
-    t, frame, highs, prev, rise = 0.0, 0, 0, None, None
+    headers = {e["name"] for e in contract["edges"] if e.get("bit") is False}
+    longest = {spec[d][0]: max(edges[n]["max"] for n in by_measure[spec[d][0]]
+                               if edges[n].get("max") is not None) for d in delimiters}
+    frames, whole, frame_start = [], False, 0.0
+    t, frame, highs, bits, prev, rise = 0.0, 0, 0, 0, None, None
 
-    def at(width, start, where=None, low=False):
+    def at(width, start, where):
         p = {"width_ns": round(width), "t_ns": round(start)}
         if delimiters:
-            p["frame"], p["highs_before"] = where or (frame, highs)
-            bit = p["highs_before"] - low            # a low follows its own bit's high
-            if bit >= 0:
+            p["frame"], p["highs_before"], bit = where
+            if bit is not None and bit >= 0:
                 p["bit"] = bit
         return p
 
@@ -154,21 +170,32 @@ def measure(contract, samples, dt_ns):
         if cut_off and (name is None or edges[name].get("max") is not None
                         or w < edges[name]["min"]):
             name = None                              # true width unknown, at least w
-        elif candidates:
-            p = at(w, t, low=not level)
+        # idle: a frame gap, or the start or end of the capture seen resting for
+        # longer than any pulse of a frame but not as long as a whole gap
+        idle = name in delimiters or (cut_off and w > longest.get(kind, float("inf")))
+        # a low, and the idle after a frame, belong to the bit before them
+        where = (frame, highs, bits - 1 if idle or not level else
+                 None if name in headers else bits)
+        if candidates and not (cut_off and name is None):
+            p = at(w, t, where)
             if cut_off:
                 p["cut_off"] = True                  # seen only in part
             (pulses[name] if name else unmatched[kind]).append(p)
         if level and i > 0:                          # a rising edge
             if periods and rise is not None:
-                start, where = rise
+                start, there = rise
                 p = _assign(t - start, periods, periods, edges)
-                (pulses[p] if p else unmatched["period"]).append(at(t - start, start, where))
-            rise = (t, (frame, highs))
-        if name in delimiters:
-            frame, highs = (frame + 1 if highs else frame), 0
+                (pulses[p] if p else unmatched["period"]).append(at(t - start, start, there))
+            rise = (t, where)
+        if idle:
+            if highs and whole:
+                frames.append({"frame": frame, "t_ns": round(frame_start), "bits": bits})
+            frame, highs, bits = (frame + 1 if highs else frame), 0, 0
+            whole, frame_start = True, t + w
             rise = None                              # a period never spans a frame gap
-        highs += level
+        elif level:
+            highs += 1
+            bits += name not in headers
         prev = name
         t += w
 
@@ -181,4 +208,4 @@ def measure(contract, samples, dt_ns):
             d = distribution([p["width_ns"] for p in counted])
             d.update(name=name, unit="ns", value=d["p50"], resolution_ns=round(dt_ns, 3))
             observations.append(d)
-    return observations, pulses, {m: ps for m, ps in unmatched.items() if ps}
+    return observations, pulses, {m: ps for m, ps in unmatched.items() if ps}, frames

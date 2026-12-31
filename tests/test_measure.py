@@ -2,7 +2,7 @@
 import pytest
 
 from hwcontract.check import judge_samples
-from hwcontract.judge import ContractError, validate_contract
+from hwcontract.judge import ContractError, run, validate_contract
 from hwcontract.measure import TOLERANCE, measure, measures
 
 SR = 24_000_000
@@ -191,3 +191,89 @@ def test_measure_keys_are_validated(edge, diagnostic):
     with pytest.raises(ContractError, match=diagnostic):
         timing({"name": "A", "min": 1, "typ": 2, "max": 3, **edge},
                {"name": "B", "measure": "high", "min": 1, "typ": 2, "max": 3})
+
+
+# A line that rests high: 900us low to start, then a 50us high and a 60us or
+# 140us low per bit, then 8ms high. One sample is 1us.
+RESTS_HIGH = [{"name": "START", "measure": "low", "min": 800000, "typ": 900000, "max": 1000000},
+              {"name": "SPACER", "measure": "high", "min": 40000, "typ": 50000, "max": 60000},
+              {"name": "ZERO", "measure": "low", "min": 45000, "typ": 60000, "max": 75000},
+              {"name": "ONE", "measure": "low", "min": 120000, "typ": 140000, "max": 160000},
+              {"name": "IDLE", "measure": "high", "min": 5000000, "typ": 8000000, "max": None}]
+
+
+def rests_high(*frames, lead=8000):
+    s = [1] * lead
+    for lows in frames:
+        s += [0] * 900
+        for us in lows:
+            s += [1] * 50 + [0] * us
+        s += [1] * 8000
+    return s
+
+
+@pytest.mark.parametrize("lead", [8000, 300])     # a whole idle first, or the end of one
+def test_the_idle_of_a_line_that_rests_high_is_not_a_bit(lead):
+    s = rests_high([60, 60, 98, 60], [60, 98, 60, 60], lead=lead)
+    results, ok, _, _ = judge_samples(timing(*RESTS_HIGH), s, 1_000_000)
+    locations = [p for r in results for p in r.get("locations", [])]
+    assert not ok and [(p["frame"], p["bit"]) for p in locations] == [(0, 2), (1, 1)]
+
+
+def with_bits(n, *edges):
+    return validate_contract({"contract": "part", "headroom_pct": 10, "bits_per_frame": n,
+                              "edges": list(edges)})
+
+
+def bits_row(results):
+    return next(r for r in results if r["edge"] == "bits per frame")
+
+
+def test_a_frame_with_a_bit_missing_fails_though_every_pulse_is_fine():
+    s = rests_high([60, 140, 60, 140], [60, 140, 60], [140, 60, 60, 140])
+    assert judge_samples(timing(*RESTS_HIGH), s, 1_000_000)[1]          # widths alone pass
+    results, ok, _, _ = judge_samples(with_bits(4, *RESTS_HIGH), s, 1_000_000)
+    row = bits_row(results)
+    assert not ok and row["status"] == "FAIL" and (row["min"], row["max"]) == (3, 4)
+    assert "1 of 3 whole frames has 3 bits, not 4; first at " in row["hint"]
+    assert "(frame 1)" in row["hint"] and row["locations"][0]["frame"] == 1
+    assert judge_samples(with_bits(4, *RESTS_HIGH), rests_high([60, 60, 60, 140], [140] * 4), 1_000_000)[1]
+
+
+def test_a_frame_the_capture_cuts_off_is_not_counted():
+    c = with_bits(3, *SENSOR["edges"])
+    whole = sensor_frame([1, 0, 1])
+    middle = pulse(3000, 1) + pulse(4000, 0) + whole + pulse(3000, 1) + pulse(4000, 0) + [1]
+    row = bits_row(judge_samples(c, sensor_frame([1])[2:] + middle, SR)[0])
+    assert row["count"] == 1 and row["status"] == "FAIL" and row["min"] == 4
+    row = bits_row(judge_samples(c, whole[2:] + whole + [1], SR)[0])
+    assert row["count"] == 1 and row["status"] == "PASS"
+    results, ok, _, _ = judge_samples(c, pulse(3000, 1) + pulse(4000, 0) + pulse(3000, 1) + [0], SR)
+    assert not ok and bits_row(results)["status"] == "MISSING"
+
+
+def test_a_wake_pulse_is_not_a_bit():
+    wake = {"name": "WAKE", "measure": "high", "min": 18000, "typ": 20000, "max": 22000}
+    s = pulse(150000, 0) + (pulse(20000, 1) + pulse(4000, 0) + sensor_frame([1, 0, 1])) * 2 + [1]
+    assert not judge_samples(with_bits(3, wake, *SENSOR["edges"]), s, SR)[1]
+    assert judge_samples(with_bits(3, {**wake, "bit": False}, *SENSOR["edges"]), s, SR)[1]
+
+
+def test_bits_per_frame_needs_a_frame_gap_and_a_capture():
+    with pytest.raises(ValueError, match="needs an edge that ends a frame"):
+        measures(with_bits(3, *SENSOR["edges"][:3]))
+    results, ok = run(with_bits(3, SENSOR["edges"][0]), [{"name": "ZERO", "value": 3000}])
+    assert not ok and bits_row(results)["status"] == "MISSING"
+
+
+@pytest.mark.parametrize("contract, diagnostic", [
+    ({"bits_per_frame": 0}, "bits_per_frame must be a whole number"),
+    ({"bits_per_frame": True}, "bits_per_frame must be a whole number"),
+    ({"edges": [{"name": "A", "measure": "high", "min": 1, "typ": 2, "max": 3, "bit": "no"}]},
+     "bit must be true or false"),
+    ({"edges": [{"name": "A", "measure": "low", "min": 1, "typ": 2, "max": 3, "bit": False}]},
+     "bit is for high edges")])
+def test_bit_keys_are_validated(contract, diagnostic):
+    base = {"contract": "part", "headroom_pct": 10, "edges": SENSOR["edges"]}
+    with pytest.raises(ContractError, match=diagnostic):
+        validate_contract({**base, **contract})

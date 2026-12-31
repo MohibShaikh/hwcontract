@@ -1,6 +1,6 @@
 ---
 name: hwcontract
-description: Check a captured pulse signal against the part's datasheet limits. Use when firmware drives a single-wire pulse protocol (WS2812 LED strips, DShot ESCs, PWM) and there is a 0/1 logic-analyzer capture or an analyzer attached. Not for boot or serial logs with an unknown fault, SPI or I2C captures, analog, power or wiring faults.
+description: Check a captured pulse signal against the part's datasheet limits. Use when a single-wire pulse protocol (WS2812 LED strips, DShot ESCs, PWM, or any chip or sensor, with or without a datasheet) has a 0/1 logic-analyzer capture or an analyzer attached. Not for boot or serial logs with an unknown fault, SPI or I2C captures, analog, power or wiring faults.
 ---
 
 # hwcontract
@@ -22,7 +22,9 @@ give the same answer.
 
 1. Pick the contract for the exact chip and revision, such as `ws2812b` or
    `dshot` (DShot600). Others: `list_contracts`, or `hwcontract --list-contracts`.
-   If none fits, write one from the datasheet (below).
+   If none fits, write one from the datasheet (below). A similar chip's contract
+   can pass a signal that breaks this chip's limits. No datasheet: `find_odd`, or
+   `hwcontract --find-odd capture.csv`, lists what stands out, without a verdict.
 2. Judge the file once: `judge_file`, or `hwcontract --check ws2812b capture.csv`.
    Add the samplerate only if the file's header does not state it. The result
    already has the limits and their source, the measured min-max, and where the
@@ -49,6 +51,9 @@ edges:
   a frame).
 - `after: EDGE`: only the run right after EDGE, e.g. a bit's low after its high.
 - `required: false`: explains pulses when present; absence is not a failure.
+- `bits_per_frame: 24`, next to `headroom_pct`: fails a frame with a bit missing
+  or extra. Without it a dropped bit passes. Needs an edge for the idle between
+  frames, like GAP. `bit: false` on a high edge: a wake or start pulse, not a bit.
 - `T0H`/`T1H`/`T0L`/`T1L`/`RESET` imply their measure; no annotation needed.
 - Timing across two lines (I2C setup/hold, STEP/DIR) cannot be read from one
   capture: judge observations JSON from your own adapter.
@@ -80,6 +85,8 @@ https://github.com/MohibShaikh/hwcontract/blob/main/docs/writing-contracts.md
 
 ## Guardrails
 
+- `find_odd` finding nothing is not a pass: a signal that is wrong the same way
+  every time has nothing odd in it.
 - Never widen a contract's limits to make a capture pass. Fix the firmware, or
   use the contract for the chip actually on the board.
 - Label every number: measured (the tool's output), datasheet (the contract),

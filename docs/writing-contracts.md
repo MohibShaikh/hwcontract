@@ -98,6 +98,8 @@ timing edge says what it times:
 - `required: false`: the edge explains pulses when they appear but its absence
   is not `MISSING`. DShot's `FRAME_GAP` and an IR remote's repeat code are
   this kind of edge.
+- `bit: false` (high only): this high is a wake or start pulse, so it does not
+  count as a bit.
 
 `T0H`, `T1H`, `T0L`, `T1L` and `RESET` need no annotation: `T0H`/`T1H` are
 highs, `T0L`/`T1L` the lows after them, `RESET` a low. A new protocol:
@@ -139,9 +141,54 @@ How every run is placed:
 Every failing row locates its pulses: the start time in the capture, and when
 the contract has a frame delimiter (an open-ended edge longer than every
 bounded edge of its measure, like `RESET`) the frame number and the bit, both
-from 0. A bit is one high pulse and the low after it. On an LED strip with 24
+from 0. A bit is one high pulse and the low after it. The idle between frames
+is not a bit, also on a line that rests high. On an LED strip with 24
 bits per LED, `bit 1019` is LED 42, bit 11. `--json` keeps up to 20 locations
 per row.
+
+### Bits per frame
+
+Pulse widths alone miss a dropped bit: every pulse that is left is fine. If the
+datasheet says how long a frame is, add it next to `headroom_pct`:
+
+```yaml
+contract: my-servo                  # 400us wake pulse, 100us low, then 16 bits
+headroom_pct: 10
+bits_per_frame: 16
+edges:
+  - {name: WAKE,  measure: high, bit: false, min: 350000, typ: 400000, max: 450000}
+  - {name: SETUP, measure: low,  min: 80000,  typ: 100000, max: 120000}
+  - {name: ZERO,  measure: high, min: 3500,   typ: 5000,   max: 6500}
+  - {name: ONE,   measure: high, min: 12500,  typ: 14000,  max: 15500}
+  - {name: SPACE, measure: low,  min: 4500,   typ: 15000,  max: 16500}
+  - {name: GAP,   measure: low,  min: 500000, typ: 500000, max: null}
+```
+
+The result gets a `bits per frame` row. One frame with a bit missing or extra
+fails it, and the hint says which frame. Only whole frames count, the ones with
+idle before and after them. A capture with no whole frame reports `MISSING`.
+
+The contract needs an edge for that idle, open-ended and longer than every other
+edge of its measure, like `GAP` here. For an LED strip the number is 24 times
+the LEDs you drive. Observations JSON does not count bits, so there the row is
+always `MISSING`.
+
+### No datasheet
+
+`hwcontract --find-odd capture.csv`, or the `find_odd` MCP tool, needs no
+contract. It groups the pulses by width, finds the idle between frames, and
+lists what breaks the capture's own pattern:
+
+- pulses of a width that most frames do not have
+- frames with another number of high pulses than the rest
+- gaps between frames under half or over twice the usual one
+
+It gives no verdict and exits 0 whatever it finds. A driver that sends every
+bit too long has a perfectly regular capture, so "nothing stands out" does not
+mean the signal is good. It also cannot separate a bad pulse from a normal one
+when they are within 2 samples or 10% of each other. Capture faster if you can.
+
+Once you know the part, write its contract and judge the capture for real.
 
 Edges that cannot be read from one line (I2C setup/hold, STEP/DIR timing,
 servo positions that are different commands) have no `measure:`; judge them
